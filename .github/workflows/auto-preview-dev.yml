@@ -10,19 +10,25 @@ on:
       - 'app/**'
       - 'app-process/**'
       - 'baselineprofile/**'
-      - 'build-plugins/**'
+      - 'build-logic/**'
       - 'hidden-api/**'
+      - 'ui-core/**'
+      - 'ui-md3/**'
+      - 'ui-miuix/**'
       - '.editorconfig'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
       - '.github/workflows/auto-preview-dev.yml'
 
 jobs:
   pre_job:
     name: Duplicate Check
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read
@@ -30,7 +36,7 @@ jobs:
       should_skip: ${{ steps.skip_check.outputs.should_skip }}
     steps:
       - id: skip_check
-        uses: fkirc/skip-duplicate-actions@v5
+        uses: fkirc/skip-duplicate-actions@v5.3.3
         with:
           # Core parameter: skip if an identical commit has already succeeded
           skip_after_successful_duplicate: 'true'
@@ -47,34 +53,32 @@ jobs:
       needs.pre_job.outputs.should_skip != 'true' &&
       !contains(github.event.head_commit.message, '[skip dev]')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: 'zulu'
           java-version: '25'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           build-scan-terms-of-use-url: "https://gradle.com/help/legal-terms-of-use"
           build-scan-terms-of-use-agree: "yes"
           build-scan-publish: false
           cache-read-only: true
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
 
       - name: Check code formatting
         env:
@@ -90,24 +94,26 @@ jobs:
       needs.pre_job.outputs.should_skip != 'true' &&
       !contains(github.event.head_commit.message, '[skip dev]')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: 'zulu'
           java-version: '25'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           # Accept the terms of use to suppress the caching licensing warning
           build-scan-terms-of-use-url: "https://gradle.com/help/legal-terms-of-use"
@@ -117,14 +123,12 @@ jobs:
           cache-read-only: ${{ github.ref_name != 'dev' }}
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
-
-      - name: Run Unstable Debug Unit Tests
+      - name: Run Unit Tests
+        # The app runs its Unstable Debug tests; library modules have no flavors and use testDebugUnitTest.
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew testUnstableDebugUnitTest --no-configuration-cache -PAPP_ID="com.android.packageinstaller"
+        run: ./gradlew testUnstableDebugUnitTest testDebugUnitTest --no-configuration-cache -PAPP_ID="com.android.packageinstaller"
 
   build_and_upload_artifact:
     name: Build Unstable Release APK
@@ -137,28 +141,30 @@ jobs:
       needs.pre_job.outputs.should_skip != 'true' &&
       !contains(github.event.head_commit.message, '[skip dev]')
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get commit short SHA
         id: commit_sha
         run: echo "SHORT_SHA=$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: 'zulu'
           java-version: '25'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           # Accept the terms of use to suppress the caching licensing warning
           build-scan-terms-of-use-url: "https://gradle.com/help/legal-terms-of-use"
@@ -167,9 +173,6 @@ jobs:
           # Restore the cache populated by tests and update it on dev.
           cache-read-only: ${{ github.ref_name != 'dev' }}
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
 
       - name: Decode and set up signing key
         env:
@@ -205,7 +208,7 @@ jobs:
           base64 -w 0 "$APK_PATH" > "${APK_PATH}.b64"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: dev-apk-${{ steps.commit_sha.outputs.SHORT_SHA }}
           path: app/build/outputs/apk/**/release/*.apk.b64
@@ -213,9 +216,10 @@ jobs:
           archive: false
 
       - name: Upload mapping
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: mapping
-          path: app/build/outputs/apk/**/release/mapping.txt
+          # R8 writes the mapping per variant under outputs/mapping, not next to the APK.
+          path: app/build/outputs/mapping/UnstableRelease/mapping.txt
           retention-days: 15
           archive: false
